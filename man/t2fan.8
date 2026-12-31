@@ -1,0 +1,260 @@
+.\" SPDX-License-Identifier: GPL-2.0-only
+.TH T2FAN 8 "December 2026" "t2fan 0.1.0" "System Administration"
+.SH NAME
+t2fan \- fan control for Intel Macs, with or without the T2 chip
+.SH SYNOPSIS
+.B t2fan
+.RB [ status | check | help | version ]
+.br
+.B t2fan status \-\-json
+.br
+.B sudo t2fan auto
+.br
+.B sudo t2fan standard
+.br
+.B sudo t2fan cooler
+.br
+.B sudo t2fan set
+.I LOW HIGH MAX
+.SH DESCRIPTION
+.BR mbpfan (8)
+runs the fan of an Intel Mac from the processor's temperature.
+.B t2fan
+sets its temperatures, shows what the fan is doing, and gives the fan back to
+Apple's own control whenever mbpfan ends, crashes or stops working.
+.PP
+Ubuntu's kernels have no fan driver for Macs with Apple's T2 chip (2018 to
+2020, and the 2017 iMac Pro). On those,
+.B t2fan
+adds one. Older Intel Macs use the kernel's own
+.B applesmc
+driver.
+.SH COMMANDS
+Looking needs no privileges. A change needs root, takes effect at once, and
+lasts until the next one, restarts of the Mac included.
+.TP
+.B status
+Show the fan's speed and what runs it, the processor's temperature, the
+settings, the service, the driver and the Mac. This is the default. With
+.BR \-\-json ,
+show the main figures for a program, as one line of JSON: the choice and its three
+temperatures, each fan and what runs it, speeds in RPM, temperatures in \(deC, null
+for what is not readable, and a list of faults. Two more come from the watch (see
+below), with times in UTC.
+.I hour
+has the last full hour: the lowest, highest and average temperature, the minutes
+at
+.I MAX
+or above, and for each fan the lowest and highest speed and the minutes it was
+told to run at full speed. For mbpfan and for the watch it has the memory held at
+the end of the hour and the most held in it, in MB and without the files that
+Linux keeps while there is room; the processor time used, in percent of one core;
+how often the service was started again after it ended without being asked to,
+since it was last started by a command, an upgrade or with the Mac; and how often
+Linux ended it for want of memory since the Mac started. The driver is part of the
+kernel and has no process of its own to show. The hour is null until one has passed.
+.I events
+has the last ten things that t2fan's services said since the Mac started, the
+newest first.
+.TP
+.B check
+Show what this Mac needs for fan control, changing nothing. The exit status is
+1 if something is missing.
+.TP
+.B auto
+Stop mbpfan and leave the fan to Apple's own control.
+.TP
+.B standard
+Run the fan with mbpfan's own temperatures: 63, 66 and 86 \(deC.
+.TP
+.B cooler
+Run the fan sooner, for a cooler and louder Mac: 50, 55 and 75 \(deC.
+.TP
+.BI set " LOW HIGH MAX"
+Run the fan with these temperatures, in whole degrees Celsius from 30 to 90,
+each above the one before, and MAX at most 50 above LOW, or less for a fan with a
+small range of speeds. Below
+.I LOW
+the fan is at its least speed. Above
+.I HIGH
+it speeds up as the processor warms. From
+.I MAX
+it is at full speed, which mbpfan takes as 6,500 RPM for a fan that can go
+faster (see
+.BR max_fan1_speed ,
+below).
+.TP
+.B help
+Show a summary of the commands.
+.TP
+.B version
+Show the version.
+.SH THE DRIVER
+The
+.B t2fan
+service adds the driver as the Mac starts, and mbpfan waits for it. After a
+kernel update the driver is built first; Apple's own control has the fan
+meanwhile, and nothing else waits. The kernel and its
+packages are never changed. Stopping the
+.B t2fan
+service stops mbpfan too;
+.B sudo systemctl start mbpfan t2fan-watch
+starts everything again. The
+recovery mode in the boot menu starts the Mac without the driver and mbpfan, and so does
+.B systemd.mask=t2fan.service
+on the
+.B linux
+line there.
+.PP
+If the driver cannot be built or loaded, mbpfan does not start, Apple's own
+control keeps the fan, and
+.B t2fan status
+says why. Once that is put right, run
+.B sudo systemctl restart mbpfan
+or restart the Mac. The driver supports Linux 6.8 to 7.0. It is not signed, so it cannot
+be loaded with Secure Boot on.
+.SH THE WATCH
+The
+.B t2fan-watch
+service looks at mbpfan every five seconds. If mbpfan has stopped working, has
+no temperature to read, or does not run the fan at full speed when the
+temperature is at
+.I MAX
+or above, it is ended, the fan goes back to Apple's own control, and mbpfan
+starts again. After ten starts in an hour, those by hand included, Apple's own
+control keeps the fan until the next
+.BR standard ,
+.B cooler
+or
+.B set
+or a restart of the Mac. If the chip is too busy to take the fan back just then,
+the service goes on trying.
+.PP
+From 90 \(deC the fan must be at full speed whatever mbpfan's settings say. If a line
+there keeps it slower, mbpfan is stopped and Apple's own control has the fan until
+the line is put right and mbpfan is started again with
+.BR "sudo systemctl restart mbpfan" .
+So is an mbpfan whose
+.B polling_interval
+has it do nothing for 50 seconds, at any temperature.
+.B t2fan status
+names each such line. A
+.B max_temp
+over 90 is put right by the next
+.BR standard ,
+.B cooler
+or
+.BR set .
+These commands change nothing beside one of the others: a
+.B max_fan1_speed
+under nine tenths of the fan's most (or of 6,500 RPM, if that is less) or of
+16,384 RPM or more, which the driver refuses, a
+.B polling_interval
+over 20 seconds, a file that is not a plain one of at most 64 KB, and one that
+mbpfan cannot read: a link into
+.IR /home ,
+.IR /root ,
+.IR /run ,
+.I /tmp
+or
+.IR /var/tmp ,
+or a file that is closed to root's own services by its owner and mode. The status
+may not notice a file that is in a folder closed to other users, or that only an
+access list opens.
+.PP
+The service also reads the temperature and the speeds every 30 seconds for the
+last hour's figures, which it keeps in
+.IR /run/t2fan ,
+and writes the status to the system's log, as
+.B status --json
+shows it but without the events, when a service has started again, when more than
+a speed or a temperature in it has changed, and once an hour. A change of the
+settings, by a command or by hand, is written there too, as they were and as they
+are.
+.PP
+The services run
+.BR "t2fan driver-load" ,
+.BR driver-unload ,
+.B hand-back
+and
+.BR watch ,
+which are not for use by hand.
+.SH FILES
+.TP
+.I /etc/mbpfan.conf
+mbpfan's settings. The commands change its
+.BR low_temp ,
+.B high_temp
+and
+.B max_temp
+lines and nothing else. If an update of mbpfan asks about this file, keep your
+version. After editing it by hand, run
+.BR "sudo systemctl restart mbpfan" .
+A line
+.B max_fan1_speed = 7200
+lets the first fan reach that speed, if it is above 6,500 RPM and the fan can.
+.TP
+.I /var/lib/t2fan
+A folder for each kernel the driver was built for, with the driver and its checksum, or
+.I build.log
+if the build failed.
+.SH EXIT STATUS
+0 for success, 1 for a failure, 2 for words that are not understood.
+.SH EXAMPLES
+.TP
+.B sudo t2fan set 55 60 80
+Least speed below 55 \(deC, rising from 60 \(deC, full speed from 80 \(deC.
+.TP
+.B journalctl -u t2fan -u mbpfan
+Show what the driver and mbpfan have reported.
+.TP
+.B journalctl -u t2fan-watch -o cat
+Show the record of the fan.
+.SH NOTES
+On a T2 Mac the driver raises any lower speed to the least one the Mac gives. On
+an older Mac it is mbpfan that keeps to it, unless
+.B min_fan1_speed
+in its settings says less.
+.PP
+A kernel made for T2 Macs, such as t2linux's, has a fan driver of its own. That
+one is used where it is found, and what is said here of this driver does not
+hold for it.
+.PP
+mbpfan does not know how fast Apple's own control would run the fan, so a warm
+Mac's fan can be slower than Apple would have it.
+.B sudo t2fan cooler
+starts it sooner.
+.PP
+mbpfan goes by the processor alone. Where a Mac has a separate graphics chip,
+that can be hot while the processor is cool and the fan slow. For heavy graphics
+work, use
+.BR "sudo t2fan auto" .
+.PP
+If the Mac loses power, or Linux crashes or hangs, nothing can give the fan back.
+The fan may then keep its last speed, even through a restart, until mbpfan runs
+again or
+.B sudo t2fan auto
+gives it back. On a T2 Mac both need the driver, which recovery mode does not
+load: start the Mac as usual. On an older Mac in recovery mode t2fan gives the
+fan back in about half a minute.
+.PP
+After a sleep, mbpfan up to version 2.5.0 may count the temperatures from before
+it until it is restarted. The fan can then stay too fast, or too slow until the
+processor is hotter than it was before the sleep. At
+.I MAX
+it still has to be at full speed, or the watch restarts mbpfan within about 45
+seconds.
+.B t2fan status
+says when the Mac has slept, and
+.B sudo systemctl restart mbpfan
+puts it right, after each sleep. This package has not been tried through a real
+sleep yet.
+.PP
+If an install or an upgrade is cut off, as by a power cut, run
+.BR "sudo dpkg \-\-configure \-a" .
+It may end by saying that t2fan has to be installed again. Then install t2fan
+again. Until both are done apt may install nothing else.
+.SH SEE ALSO
+.BR mbpfan (8),
+.BR sensors (1),
+.BR systemctl (1)

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Built as applesmc_t2, so it never takes the place of the kernel's own applesmc.
+obj-m += applesmc_t2.o
+applesmc_t2-y := applesmc.o
+ccflags-y += -DAPPLESMC_T2_VERSION='"0.2.1+t2fan1"' -include $(src)/module-version.h -include $(src)/compat.h

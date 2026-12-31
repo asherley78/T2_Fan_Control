@@ -1,0 +1,10 @@
+#!/usr/bin/make -f
+# SPDX-License-Identifier: GPL-2.0-only
+%:
+	dh $@
+
+# Nothing is compiled here: the driver is built on the Mac, for its kernel.
+override_dh_auto_build:
+
+# The tests need tools the build machines lack, and run in CI.
+override_dh_auto_test:

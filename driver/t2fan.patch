@@ -1,0 +1,439 @@
+--- a/applesmc.c
++++ b/applesmc.c
+@@ -14,6 +14,8 @@
+  *
+  * Fan control based on smcFanControl:
+  * Copyright (C) 2006 Hendrik Holtmann <holtmann@mac.com>
++ *
++ * Changed for T2 Fan Control on 26 and 31 December 2026: see SOURCE.md.
+  */
+ 
+ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+@@ -92,11 +94,15 @@
+ /* List of keys used to read/write fan speeds */
+ static const char *const fan_speed_fmt[] = {
+ 	"F%dAc",		/* actual speed */
+-	"F%dMn",		/* minimum speed (rw) */
++	"F%dMn",		/* minimum speed */
+ 	"F%dMx",		/* maximum speed */
+ 	"F%dSf",		/* safe speed - not all models */
+ 	"F%dTg",		/* target speed (manual: rw) */
+ };
++#define FAN_MIN		1	/* places in fan_speed_fmt */
++#define FAN_MAX		2
++#define FAN_TARGET	4
++#define FAN_SPEED_LIMIT	0x4000	/* the older format has 14 bits */
+ #define FAN_MANUAL_FMT "F%dMd"
+ 
+ #define INIT_TIMEOUT_MSECS	5000	/* wait up to 5s for device init ... */
+@@ -168,6 +174,9 @@
+ 	struct device *hwmon_dev;
+ 	struct input_dev *idev;
+ 
++	/* The last that was read of each speed of each fan, or 0 */
++	unsigned int fan_speeds[ARRAY_SIZE(fan_speed_fmt)][10];
++
+ 	/*
+ 	 * Last index written to key_at_index sysfs file, and value to use for all other
+ 	 * key_at_index_* sysfs files.
+@@ -285,13 +294,13 @@
+ 		return ret;
+ 
+ 	if (port_send_command(smc, cmd) || port_send_argument(smc, key)) {
+-		pr_warn("%.4s: read arg fail\n", key);
++		pr_warn_ratelimited("%.4s: read arg fail\n", key);
+ 		return -EIO;
+ 	}
+ 
+ 	/* This has no effect on newer (2012) SMCs */
+ 	if (port_send_byte(smc, len, APPLESMC_DATA_PORT)) {
+-		pr_warn("%.4s: read len fail\n", key);
++		pr_warn_ratelimited("%.4s: read len fail\n", key);
+ 		return -EIO;
+ 	}
+ 
+@@ -299,7 +308,7 @@
+ 		if (port_wait_status(smc,
+ 				SMC_STATUS_AWAITING_DATA | SMC_STATUS_BUSY,
+ 				SMC_STATUS_AWAITING_DATA | SMC_STATUS_BUSY)) {
+-			pr_warn("%.4s: read data[%d] fail\n", key, i);
++			pr_warn_ratelimited("%.4s: read data[%d] fail\n", key, i);
+ 			return -EIO;
+ 		}
+ 		buffer[i] = inb(smc->port_base + APPLESMC_DATA_PORT);
+@@ -314,7 +323,7 @@
+ 		data = inb(smc->port_base + APPLESMC_DATA_PORT);
+ 	}
+ 	if (i)
+-		pr_warn("flushed %d bytes, last value is: %d\n", i, data);
++		pr_warn_ratelimited("flushed %d bytes, last value is: %d\n", i, data);
+ 
+ 	return port_wait_status(smc, 0, SMC_STATUS_BUSY);
+ }
+@@ -330,18 +339,18 @@
+ 		return ret;
+ 
+ 	if (port_send_command(smc, cmd) || port_send_argument(smc, key)) {
+-		pr_warn("%s: write arg fail\n", key);
++		pr_warn_ratelimited("%s: write arg fail\n", key);
+ 		return -EIO;
+ 	}
+ 
+ 	if (port_send_byte(smc, len, APPLESMC_DATA_PORT)) {
+-		pr_warn("%.4s: write len fail\n", key);
++		pr_warn_ratelimited("%.4s: write len fail\n", key);
+ 		return -EIO;
+ 	}
+ 
+ 	for (i = 0; i < len; i++) {
+ 		if (port_send_byte(smc, buffer[i], APPLESMC_DATA_PORT)) {
+-			pr_warn("%s: write data fail\n", key);
++			pr_warn_ratelimited("%s: write data fail\n", key);
+ 			return -EIO;
+ 		}
+ 	}
+@@ -392,7 +401,7 @@
+ 			us <<= 1;
+ 	}
+ 
+-	dev_warn(smc->ldev, "%s... timeout\n", __func__);
++	dev_warn_ratelimited(smc->ldev, "%s... timeout\n", __func__);
+ 	return -EIO;
+ }
+ 
+@@ -412,7 +421,7 @@
+ 
+ 	err = ioread8(smc->iomem_base + APPLESMC_IOMEM_KEY_CMD);
+ 	if (err != 0) {
+-		dev_warn(smc->ldev, "read_smc_mmio(%x %8x/%.4s) failed: %u\n",
++		dev_warn_ratelimited(smc->ldev, "read_smc_mmio(%x %8x/%.4s) failed: %u\n",
+ 				cmd, key_int, key, err);
+ 		return -EIO;
+ 	}
+@@ -420,7 +429,7 @@
+ 	if (cmd == APPLESMC_READ_CMD) {
+ 		remote_len = ioread8(smc->iomem_base + APPLESMC_IOMEM_KEY_DATA_LEN);
+ 		if (remote_len != len) {
+-			dev_warn(smc->ldev,
++			dev_warn_ratelimited(smc->ldev,
+ 				 "read_smc_mmio(%x %8x/%.4s) failed: buffer length mismatch (remote = %u, requested = %u)\n",
+ 				 cmd, key_int, key, remote_len, len);
+ 			return -EINVAL;
+@@ -455,7 +464,7 @@
+ 
+ 	err = ioread8(smc->iomem_base + APPLESMC_IOMEM_KEY_CMD);
+ 	if (err != 0) {
+-		dev_warn(smc->ldev, "get_smc_key_type_mmio(%.4s) failed: %u\n", key, err);
++		dev_warn_ratelimited(smc->ldev, "get_smc_key_type_mmio(%.4s) failed: %u\n", key, err);
+ 		return -EIO;
+ 	}
+ 
+@@ -487,7 +496,7 @@
+ 
+ 	err = ioread8(smc->iomem_base + APPLESMC_IOMEM_KEY_CMD);
+ 	if (err != 0) {
+-		dev_warn(smc->ldev, "write_smc_mmio(%x %.4s) failed: %u\n", cmd, key, err);
++		dev_warn_ratelimited(smc->ldev, "write_smc_mmio(%x %.4s) failed: %u\n", cmd, key, err);
+ 		print_hex_dump_bytes("write_smc_mmio(): ", DUMP_PREFIX_NONE, buffer, len);
+ 		return -EIO;
+ 	}
+@@ -750,6 +759,8 @@
+ 
+ 	if (sign || exp < 0)
+ 		return 0;
++	if (exp > 23)
++		return U32_MAX;		/* too large for any speed */
+ 
+ 	return (u32) ((1u << exp) + (fr >> (23 - exp)));
+ }
+@@ -844,6 +855,9 @@
+ 			s->key_count, count);
+ 		kfree(s->cache);
+ 		s->cache = NULL;
++		kfree(s->index);
++		s->index = NULL;
++		s->index_count = 0;
+ 	}
+ 	s->key_count = count;
+ 
+@@ -975,7 +989,27 @@
+ 	dev_set_drvdata(&dev->dev, NULL);
+ 	mutex_destroy(&smc->reg.mutex);
+ 	kfree(smc);
++
++	return ret;
++}
++
++/*
++ * The SMC can be too busy to answer, and a fan manager may not repeat a write
++ * that failed, so writes for the fans are tried more than once.
++ */
++static int applesmc_write_fan_key(struct applesmc_device *smc,
++				  const char *key, const u8 *buffer, u8 len)
++{
++	int tries, ret;
+ 
++	for (tries = 0; tries < 3; tries++) {
++		if (tries)
++			msleep(50);
++		ret = applesmc_write_key(smc, key, buffer, len);
++		if (!ret)
++			break;
++	}
++
+ 	return ret;
+ }
+ 
+@@ -986,28 +1020,21 @@
+  */
+ static void applesmc_restore_fan_control(struct applesmc_device *smc)
+ {
+-	bool has_newkey = false;
++	const u8 buffer[2] = { 0, 0 };
++	bool has_newkey;
+ 	char newkey[5];
+-	u8 buffer[2];
+ 	int i, ret;
+ 
+ 	for (i = 0; i < smc->reg.fan_count; i++) {
+ 		scnprintf(newkey, sizeof(newkey), FAN_MANUAL_FMT, i);
+ 		ret = applesmc_has_key(smc, newkey, &has_newkey);
++		if (ret || has_newkey)
++			ret = applesmc_write_fan_key(smc, newkey, buffer, 1);
++		else	/* one bitmask for all the fans */
++			ret = applesmc_write_fan_key(smc, FANS_MANUAL, buffer, 2);
+ 		if (ret)
+-			continue;
+-
+-		if (has_newkey) {
+-			buffer[0] = 0;
+-			applesmc_write_key(smc, newkey, buffer, 1);
+-			continue;
+-		}
+-
+-		/* Models without the per-fan key carry one bitmask for all. */
+-		buffer[0] = 0;
+-		buffer[1] = 0;
+-		applesmc_write_key(smc, FANS_MANUAL, buffer, 2);
+-		return;
++			pr_warn("fan %d was not returned to firmware control (%d)\n",
++				i + 1, ret);
+ 	}
+ }
+ 
+@@ -1015,8 +1042,8 @@
+ {
+ 	struct applesmc_device *smc = dev_get_drvdata(&dev->dev);
+ 
+-	applesmc_restore_fan_control(smc);
+ 	applesmc_destroy_modules(smc);
++	applesmc_restore_fan_control(smc);
+ 	applesmc_destroy_smcreg(smc);
+ 	applesmc_free_resources(smc);
+ 
+@@ -1191,7 +1218,7 @@
+ 
+ static void applesmc_idev_poll(struct input_dev *idev)
+ {
+-	struct applesmc_device *smc = dev_get_drvdata(&idev->dev);
++	struct applesmc_device *smc = input_get_drvdata(idev);
+ 	s16 x, y;
+ 
+ 	if (applesmc_read_s16(smc, MOTION_SENSOR_X_KEY, &x))
+@@ -1245,7 +1272,7 @@
+ 	static int data_length;
+ 	int ret;
+ 	u8 left = 0, right = 0;
+-	u8 buffer[10];
++	u8 buffer[10] = {};
+ 
+ 	if (!data_length) {
+ 		entry = applesmc_get_entry_by_key(smc, LIGHT_SENSOR_LEFT_KEY);
+@@ -1308,71 +1335,112 @@
+ 	return sysfs_emit(sysfsbuf, "%d\n", temp);
+ }
+ 
+-static ssize_t applesmc_show_fan_speed(struct device *dev,
+-				struct device_attribute *attr, char *sysfsbuf)
++static int applesmc_read_fan_speed(struct applesmc_device *smc, int option,
++				   int fan, unsigned int *speed)
+ {
+-	struct applesmc_device *smc = dev_get_drvdata(dev);
+ 	const struct applesmc_entry *entry;
+-	int ret;
+-	unsigned int speed = 0;
+ 	char newkey[5];
+ 	u8 buffer[2];
++	int ret;
+ 
+-	scnprintf(newkey, sizeof(newkey), fan_speed_fmt[to_option(attr)],
+-		  to_index(attr));
++	scnprintf(newkey, sizeof(newkey), fan_speed_fmt[option], fan);
+ 
+ 	entry = applesmc_get_entry_by_key(smc, newkey);
+ 	if (IS_ERR(entry))
+ 		return PTR_ERR(entry);
+ 
+ 	if (!strcmp(entry->type, FLOAT_TYPE)) {
+-		ret = applesmc_read_entry(smc, entry, (u8 *) &speed, 4);
+-		speed = applesmc_float_to_u32(speed);
++		ret = applesmc_read_entry(smc, entry, (u8 *) speed, 4);
++		if (ret)
++			return ret;
++		*speed = applesmc_float_to_u32(*speed);
+ 	} else {
+ 		ret = applesmc_read_entry(smc, entry, buffer, 2);
+-		speed = ((buffer[0] << 8 | buffer[1]) >> 2);
++		if (ret)
++			return ret;
++		*speed = ((buffer[0] << 8 | buffer[1]) >> 2);
+ 	}
+ 
++	if (*speed >= FAN_SPEED_LIMIT)
++		return -ERANGE;
++
++	WRITE_ONCE(smc->fan_speeds[option][fan], *speed);
++	return 0;
++}
++
++static ssize_t applesmc_show_fan_speed(struct device *dev,
++				struct device_attribute *attr, char *sysfsbuf)
++{
++	unsigned int speed = 0;
++	int ret = applesmc_read_fan_speed(dev_get_drvdata(dev), to_option(attr),
++					  to_index(attr), &speed);
++
+ 	if (ret)
+ 		return ret;
+ 
+ 	return sysfs_emit(sysfsbuf, "%u\n", speed);
+ }
+ 
+-static ssize_t applesmc_store_fan_speed(struct device *dev,
+-					struct device_attribute *attr,
+-					const char *sysfsbuf, size_t count)
++/*
++ * One of the SMC's own limits for a fan, or 0 if it gives none. As with the
++ * writes, it can be too busy to answer. The last answer is used then.
++ */
++static unsigned int applesmc_fan_limit(struct applesmc_device *smc, int option,
++				       int fan)
++{
++	unsigned int limit;
++	int tries;
++
++	for (tries = 0; tries < 3; tries++) {
++		if (tries)
++			msleep(50);
++		if (!applesmc_read_fan_speed(smc, option, fan, &limit))
++			return limit;
++	}
++
++	return READ_ONCE(smc->fan_speeds[option][fan]);
++}
++
++/*
++ * A target outside the SMC's own limits for the fan is moved to the nearest
++ * limit. It is not refused, as the fan of a hot Mac would then stay slow. Only
++ * a number that no fan can have is.
++ */
++static ssize_t applesmc_store_fan_target(struct device *dev,
++					 struct device_attribute *attr,
++					 const char *sysfsbuf, size_t count)
+ {
+ 	struct applesmc_device *smc = dev_get_drvdata(dev);
+ 	const struct applesmc_entry *entry;
+-	int ret;
+-	unsigned long speed;
++	unsigned int speed, most;
++	int fan = to_index(attr), ret;
+ 	char newkey[5];
+ 	u8 buffer[2];
+ 
+-	if (kstrtoul(sysfsbuf, 10, &speed) < 0 || speed >= 0x4000)
+-		return -EINVAL;		/* Bigger than a 14-bit value */
++	if (kstrtouint(sysfsbuf, 10, &speed) < 0 || speed >= FAN_SPEED_LIMIT)
++		return -EINVAL;
+ 
+-	scnprintf(newkey, sizeof(newkey), fan_speed_fmt[to_option(attr)],
+-		  to_index(attr));
++	most = applesmc_fan_limit(smc, FAN_MAX, fan);
++	if (most)
++		speed = min(speed, most);
++	speed = max(speed, applesmc_fan_limit(smc, FAN_MIN, fan));
+ 
++	scnprintf(newkey, sizeof(newkey), fan_speed_fmt[FAN_TARGET], fan);
++
+ 	entry = applesmc_get_entry_by_key(smc, newkey);
+ 	if (IS_ERR(entry))
+ 		return PTR_ERR(entry);
+ 
+ 	if (!strcmp(entry->type, FLOAT_TYPE)) {
+ 		speed = applesmc_u32_to_float(speed);
+-		ret = applesmc_write_entry(smc, entry, (u8 *) &speed, 4);
++		ret = applesmc_write_fan_key(smc, newkey, (u8 *) &speed, 4);
+ 	} else {
+ 		buffer[0] = (speed >> 6) & 0xff;
+ 		buffer[1] = (speed << 2) & 0xff;
+-		ret = applesmc_write_key(smc, newkey, buffer, 2);
++		ret = applesmc_write_fan_key(smc, newkey, buffer, 2);
+ 	}
+ 
+-	if (ret)
+-		return ret;
+-	else
+-		return count;
++	return ret ? ret : count;
+ }
+ 
+ static ssize_t applesmc_show_fan_manual(struct device *dev,
+@@ -1428,7 +1496,7 @@
+ 
+ 	if (has_newkey) {
+ 		buffer[0] = input & 1;
+-		ret = applesmc_write_key(smc, newkey, buffer, 1);
++		ret = applesmc_write_fan_key(smc, newkey, buffer, 1);
+ 	} else {
+ 		ret = applesmc_read_key(smc, FANS_MANUAL, buffer, 2);
+ 		val = (buffer[0] << 8 | buffer[1]);
+@@ -1443,7 +1511,7 @@
+ 		buffer[0] = (val >> 8) & 0xFF;
+ 		buffer[1] = val & 0xFF;
+ 
+-		ret = applesmc_write_key(smc, FANS_MANUAL, buffer, 2);
++		ret = applesmc_write_fan_key(smc, FANS_MANUAL, buffer, 2);
+ 	}
+ 
+ out:
+@@ -1500,7 +1568,8 @@
+ static void applesmc_brightness_set(struct led_classdev *led_cdev,
+ 						enum led_brightness value)
+ {
+-	struct applesmc_device *smc = dev_get_drvdata(led_cdev->dev);
++	struct applesmc_device *smc = container_of(led_cdev,
++					struct applesmc_device, backlight_dev);
+ 	int ret;
+ 
+ 	smc->backlight_state[0] = value;
+@@ -1659,10 +1728,10 @@
+ static struct applesmc_node_group fan_group[] = {
+ 	{ "fan%d_label", applesmc_show_fan_position },
+ 	{ "fan%d_input", applesmc_show_fan_speed, NULL, 0 },
+-	{ "fan%d_min", applesmc_show_fan_speed, applesmc_store_fan_speed, 1 },
+-	{ "fan%d_max", applesmc_show_fan_speed, NULL, 2 },
++	{ "fan%d_min", applesmc_show_fan_speed, NULL, FAN_MIN },
++	{ "fan%d_max", applesmc_show_fan_speed, NULL, FAN_MAX },
+ 	{ "fan%d_safe", applesmc_show_fan_speed, NULL, 3 },
+-	{ "fan%d_output", applesmc_show_fan_speed, applesmc_store_fan_speed, 4 },
++	{ "fan%d_output", applesmc_show_fan_speed, applesmc_store_fan_target, FAN_TARGET },
+ 	{ "fan%d_manual", applesmc_show_fan_manual, applesmc_store_fan_manual },
+ 	{ }
+ };
+@@ -1764,6 +1833,7 @@
+ 	smc->idev->name = "applesmc";
+ 	smc->idev->id.bustype = BUS_HOST;
+ 	smc->idev->dev.parent = &smc->dev->dev;
++	input_set_drvdata(smc->idev, smc);
+ 	input_set_abs_params(smc->idev, ABS_X,
+ 			-256, 256, APPLESMC_INPUT_FUZZ, APPLESMC_INPUT_FLAT);
+ 	input_set_abs_params(smc->idev, ABS_Y,

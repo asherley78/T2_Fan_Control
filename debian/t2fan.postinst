@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -e
+
+#DEBHELPER#
+
+# mbpfan may have failed for want of the driver, or been stopped with it. This
+# leaves it alone where auto was chosen. Without the driver it would only try to
+# build that once more.
+no_driver() { [ "$(systemctl is-failed t2fan.service 2>/dev/null)" = failed ]; }
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+	no_driver || deb-systemd-invoke restart mbpfan.service >/dev/null || true
+	if no_driver; then
+		echo "t2fan: the fan driver is not running, so mbpfan cannot run the fan. See: t2fan status" || true
+	fi
+fi

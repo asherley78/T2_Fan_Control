@@ -1,0 +1,4 @@
+# These are awk's words, in one of the command's awk programs.
+t2fan: bash-term-in-posix-shell *
+# The target of the recovery menu, from the friendly-recovery package.
+t2fan: systemd-service-file-refers-to-unusual-wantedby-target friendly-recovery.target [usr/lib/systemd/system/t2fan-watch.service]

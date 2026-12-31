@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Fan driver for Intel Macs with Apple's T2 chip
+Documentation=man:t2fan(8)
+# A new kernel needs the driver built first. Without the default dependencies
+# multi-user.target does not wait for that; the ones that matter are below.
+DefaultDependencies=no
+Requires=sysinit.target
+After=sysinit.target
+Conflicts=shutdown.target
+Before=shutdown.target
+# The boot menu's recovery mode does without it, as it is there for mending.
+ConditionKernelCommandLine=!recovery
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/t2fan driver-load
+ExecStop=/usr/sbin/t2fan driver-unload
+TimeoutStartSec=10min
+StateDirectory=t2fan
+CapabilityBoundingSet=CAP_SYS_MODULE
+LockPersonality=yes
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @module
+
+[Install]
+WantedBy=multi-user.target

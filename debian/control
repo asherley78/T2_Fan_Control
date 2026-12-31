@@ -1,0 +1,25 @@
+Source: t2fan
+Section: admin
+Priority: optional
+Maintainer: T2 Fan Control <72951624+asherley78@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+Homepage: https://github.com/asherley78/T2_Fan_Control
+Vcs-Browser: https://github.com/asherley78/T2_Fan_Control
+Vcs-Git: https://github.com/asherley78/T2_Fan_Control.git
+Rules-Requires-Root: no
+
+Package: t2fan
+Architecture: all
+Depends: gcc, kmod, make, mbpfan, ${misc:Depends}
+Conflicts: macfanctld, t2fanrd
+Description: fan control for Intel Macs, with or without the T2 chip
+ mbpfan runs the fan of an Intel Mac from the processor's temperature, but
+ Ubuntu's kernels have no fan driver for Macs with Apple's T2 chip. This
+ package adds that driver, built for the running kernel as its service
+ starts, and leaves the kernel's own packages alone.
+ .
+ It also gives the fan back to Apple's own control whenever mbpfan ends,
+ crashes or stops working, and adds the t2fan command, which shows what the
+ fan is doing and sets mbpfan's temperatures. Older Intel Macs use the
+ kernel's own driver.

@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# It is not ordered after t2fan.service, which can take minutes to build the
+# driver, as the start of the Mac would then wait for that. It may write in /sys,
+# to hand back a fan that a failed mbpfan could not.
+[Unit]
+Description=Watch over mbpfan, and a record of the fan in the system's log
+Documentation=man:t2fan(8)
+
+[Service]
+ExecStart=/usr/sbin/t2fan watch
+Restart=always
+RestartSec=10
+# The watch gives a sign of life every 30 seconds, by a program of its own.
+WatchdogSec=2min
+WatchdogSignal=SIGKILL
+NotifyAccess=all
+RuntimeDirectory=t2fan
+RuntimeDirectoryPreserve=restart
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryMax=32M
+MemorySwapMax=0
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectSystem=strict
+ReadOnlyPaths=-/proc/sys -/proc/sysrq-trigger
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
+# The menu of Ubuntu's recovery mode: a crash may have left the fan as it was.
+WantedBy=friendly-recovery.target

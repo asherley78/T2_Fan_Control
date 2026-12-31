@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -e
+
+#DEBHELPER#
+
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+	rm -rf /var/lib/t2fan || true
+	ischroot || rm -rf /run/t2fan /run/t2fan.lock || true   # a chroot may share /run
+fi
+
+# Removing this stopped mbpfan too. It can run without this where the kernel's
+# own driver has the fan, which is in the first place on older Macs. A masked
+# t2fan.service leaves t2fan's driver loaded until the next start.
+if [ "$1" = remove ] && [ -d /run/systemd/system ] && [ ! -e /sys/module/applesmc_t2 ]; then
+	for fan in /sys/devices/platform/applesmc.768/fan1_manual /sys/bus/acpi/drivers/applesmc/APP*/fan1_manual; do
+		[ ! -e "$fan" ] || deb-systemd-invoke start mbpfan.service >/dev/null || true
+	done
+fi
